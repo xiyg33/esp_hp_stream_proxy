@@ -1,0 +1,59 @@
+# ============================================
+# ESP-IDF 项目 .gitignore
+# ============================================
+
+# --- 构建输出 ---
+build/
+
+# --- ESP-IDF 组件管理器 (类似 node_modules) ---
+managed_components/
+
+# --- 生成的 sdkconfig (由 menuconfig 生成，保留 sdkconfig.defaults 即可) ---
+sdkconfig
+sdkconfig.old
+
+# --- 依赖锁文件 (由组件管理器自动生成) ---
+dependencies.lock
+
+# --- IDE / 编辑器 ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+\#*\#
+.\#*
+
+# --- 操作系统杂项 ---
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# --- Python (ESP-IDF 工具链) ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# --- 编译产物 ---
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+
+# --- CLion / CMake 生成的 IDE 文件 ---
+cmake-build-*/
+CMakeUserPresets.json
+
+# --- 调试 / 日志 ---
+*.log
+core
+core.*
+
+# --- 临时文件 ---
+tmp/
+temp/
+*.tmp

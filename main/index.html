@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>ESP-HP Stream Proxy</title>
+  <style>
+    :root{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#17202a}
+    body{margin:0;background:#f3f5f7}main{max-width:980px;margin:auto;padding:24px}
+    h1{margin:0 0 6px}.hint{color:#5b6570;margin-bottom:18px}.warn{color:#9a3412}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+    .card{background:white;border-radius:12px;padding:18px;box-shadow:0 1px 7px #0001;margin-bottom:14px}
+    .row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid #edf0f2}
+    .row b{min-width:0;text-align:right;overflow-wrap:anywhere}.device-id b{text-align:left;font-family:ui-monospace,monospace;font-size:.82em}
+    .ok{color:#137333}.bad{color:#b3261e}.pill{padding:2px 8px;border-radius:999px;background:#eef1f4}
+    button{border:0;border-radius:7px;padding:8px 13px;background:#b3261e;color:#fff;cursor:pointer}
+    progress{width:100%;height:18px}
+  </style>
+</head>
+<body><main>
+  <h1>ESP-HP Stream Proxy</h1>
+  <div class="hint">RAW TCP 9100 → 1 MiB PSRAM → USB Bulk OUT。打印流不写入 Flash，并在接收时同步发送到打印机。</div>
+  <div class="hint warn">纯流式任务不支持断电恢复或重试；中途中止时可能已经打印部分页面。</div>
+  <div class="grid">
+    <section class="card"><h2>网络与流</h2><div id="stream">读取中...</div></section>
+    <section class="card"><h2>USB 打印机</h2><div id="usb">读取中...</div></section>
+  </div>
+  <div class="grid">
+    <section class="card"><h2>缓冲完整性</h2><div id="integrity">读取中...</div></section>
+    <section class="card"><h2>首个故障</h2><div id="fault">读取中...</div></section>
+  </div>
+  <section class="card"><h2>运行状态</h2><div id="runtime">读取中...</div></section>
+</main>
+<script>
+const e=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const b=n=>{if(!Number.isFinite(n))return'-';let u=['B','KiB','MiB','GiB'],i=0;while(n>=1024&&i<3){n/=1024;i++}return n.toFixed(i?2:0)+' '+u[i]};
+const row=(k,v,c='')=>`<div class="row ${c}"><span>${k}</span><b>${v}</b></div>`;
+const hex32=n=>'0x'+(Number(n)>>>0).toString(16).padStart(8,'0');
+const deviceId=s=>e(s).split(';').filter(Boolean).join(';<br>');
+async function cancelJob(id){if(!confirm(`取消纯流式任务 ${id}？已发送部分可能已经打印。`))return;await fetch(`/api/jobs/cancel?id=${id}`,{method:'POST'});refresh()}
+async function refresh(){
+ try{
+  const d=await (await fetch('/api/status',{cache:'no-store'})).json();
+  const pct=d.buffer_capacity_bytes?Math.min(100,d.buffered_bytes*100/d.buffer_capacity_bytes):0;
+  const blockTotal=d.free_block_count+d.receiving_block_count+d.queued_block_count+d.sending_block_count;
+  const integrityOk=blockTotal===16&&d.block_owner_errors===0&&d.crc_failures===0&&d.guard_failures===0&&d.sequence_failures===0;
+  const byteStatus=d.active&&!d.fin_received?'待 TCP FIN':d.byte_count_match?'一致':'不一致';
+  stream.innerHTML=row('热点',`<span class="pill">${e(d.ssid)}</span>`)+row('地址 / RAW',`${e(d.ip)}:${d.raw_port}`)+row('客户端',`${d.clients} / ${d.max_clients}`)+row('状态',`<span class="${d.stream_state==='streaming'?'ok':d.stream_state==='aborting'?'bad':''}">${e(d.stream_state)}</span>`)+row('活动任务',d.active?`任务 ${d.active_job} <button onclick="cancelJob(${d.active_job})">取消</button>`:'无')+(d.active?row('TCP 对端 / 空闲',`${e(d.receive_peer||'-')} / ${Math.floor(d.receive_idle_ms/1000)} 秒`):'')+row('TCP 已接收 / 速度',`${b(d.tcp_bytes_received)} / ${b(d.receive_rate_bps)}/s`)+row('USB 已发送 / 速度',`${b(d.usb_bytes_sent)} / ${b(d.usb_send_rate_bps)}/s`)+row('PSRAM 缓冲',`${b(d.buffered_bytes)} / ${b(d.buffer_capacity_bytes)}`)+`<progress max="100" value="${pct}"></progress>`+(d.printer_wait_reason?row('等待原因',`<span class="bad">${e(d.printer_wait_reason)}</span>`):'')+(d.last_abort_reason?row('最近中止原因',e(d.last_abort_reason)):'');
+  usb.innerHTML=row('USB 模式',e(d.usb_mode))+row('USB Host',d.usb_host?'已启动':'不可用')+row('打印机',`<span class="${d.printer_ready?'ok':'bad'}">${d.printer_ready?'就绪':d.printer_supported?'暂停':d.printer_connected?'不支持':'未连接'}</span>`)+row('USB 状态',e(d.usb_state))+row('语言清理状态',`<span class="${d.printer_recovery_required?'bad':'ok'}">${e(d.printer_recovery_state)}</span>`)+row('语言清理结果',d.printer_recovery_attempted?`${e(d.printer_recovery_result_name)} (${d.printer_recovery_result})`:'未尝试')+row('速度',e(d.usb_speed))+row('VID:PID',`${Number(d.vid).toString(16).padStart(4,'0')}:${Number(d.pid).toString(16).padStart(4,'0')}`)+row('协议 / Bulk OUT / IN',`${d.protocol} / 0x${Number(d.bulk_out).toString(16)} / 0x${Number(d.bulk_in).toString(16)}`)+row('最近传输状态',e(d.usb_last_transfer_status||'none'))+row('最近请求 / 实际',`${b(d.usb_last_requested_bytes)} / ${b(d.usb_last_actual_bytes)}`)+row('最近复位',d.usb_last_reset_attempted?`${e(d.usb_last_reset_result_name)} (${d.usb_last_reset_result})`:'未尝试')+row('打印机已选择',d.printer_selected?'是':'否')+row('缺纸',d.paper_empty?'是':'否')+row('无错误',d.printer_not_error?'是':'否')+(d.usb_error?row('USB 信息',e(d.usb_error)):'')+(d.device_id?row('Device ID',deviceId(d.device_id),'device-id'):'');
+  integrity.innerHTML=row('块池总数',`<span class="${blockTotal===16?'ok':'bad'}">${blockTotal} / 16</span>`)+row('空闲 / 接收 / 排队 / 发送',`${d.free_block_count} / ${d.receiving_block_count} / ${d.queued_block_count} / ${d.sending_block_count}`)+row('最终 TCP/USB 字节',`<span class="${byteStatus==='不一致'?'bad':byteStatus==='一致'?'ok':''}">${byteStatus}</span>`)+row('所有权错误',`<span class="${d.block_owner_errors?'bad':'ok'}">${d.block_owner_errors}</span>`)+row('CRC 错误',`<span class="${d.crc_failures?'bad':'ok'}">${d.crc_failures}</span>`)+row('保护字错误',`<span class="${d.guard_failures?'bad':'ok'}">${d.guard_failures}</span>`)+row('序号/长度错误',`<span class="${d.sequence_failures?'bad':'ok'}">${d.sequence_failures}</span>`)+row('完整性总状态',`<span class="${integrityOk?'ok':'bad'}">${integrityOk?'正常':'异常'}</span>`);
+  fault.innerHTML=d.fault_latched?row('任务 / 原因',`${d.fault_job_id} / <span class="bad">${e(d.fault_reason)}</span>`)+row('流字节偏移',`${d.fault_stream_offset}`)+row('块索引 / 序号',`${d.fault_block_index<0?'-':d.fault_block_index} / ${d.fault_block_sequence}`)+row('CRC 期望 / 实际',`${hex32(d.fault_expected_crc32)} / ${hex32(d.fault_actual_crc32)}`)+row('USB transfer',e(d.fault_usb_status))+row('USB 请求 / 实际',`${b(d.fault_usb_requested_bytes)} / ${b(d.fault_usb_actual_bytes)}`)+row('Soft Reset',d.usb_reset_attempted?`${e(d.usb_reset_result_name)} (${d.usb_reset_result})`:'未尝试')+row('UEL/PJL 清理',`<span class="${d.printer_recovery_required?'bad':'ok'}">${e(d.printer_recovery_state)}</span>`):'<span class="ok">本次启动后没有锁存故障</span>';
+  runtime.innerHTML=row('CPU 主频',`${d.cpu_mhz} MHz`)+row('运行时间',`${Math.floor(d.uptime_ms/1000)} 秒`)+row('启动计数',d.boot_count)+row('重启原因',e(d.reset_reason))+row('当前空闲堆',b(d.free_heap_bytes))+row('历史最小空闲堆',b(d.minimum_free_heap_bytes))+row('历史最小内部 RAM',b(d.minimum_internal_heap_bytes))+row('历史最小 PSRAM',b(d.minimum_psram_free_bytes))+row('完成任务',d.completed_jobs)+row('中止任务',d.aborted_jobs)+row('拒绝并发连接',d.rejected_connections);
+ }catch(err){stream.innerHTML='<span class="bad">状态读取失败</span>'}
+}
+refresh();setInterval(refresh,3000);
+</script></body></html>
